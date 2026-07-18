@@ -4,7 +4,20 @@
 # This source code is licensed under the BSD-style license found in the
 # LICENSE file in the root directory of this source tree.
 
+from functools import partial
+
+from datasets import load_dataset
+
 from torchtitan.components.checkpoint import CheckpointManager
+from torchtitan.components.data import (
+    ConcatThenSplitPackingConfig,
+    FirstFitPackingConfig,
+    GrainDataLoader,
+    HuggingFaceRandomAccessSource,
+    HuggingFaceStreamingSource,
+    SingleDatasetConfig,
+    TextCollator,
+)
 from torchtitan.components.loss import CrossEntropyLoss
 from torchtitan.components.lr_scheduler import LRSchedulersContainer
 from torchtitan.components.metrics import MetricsProcessor
@@ -14,7 +27,11 @@ from torchtitan.distributed.activation_checkpoint import SelectiveAC
 from torchtitan.experiments.transformers_modeling_backend.configs import (
     TransformersBackendConfig,
 )
-from torchtitan.hf_datasets.text_datasets import c4_text_dataloader, chat_dataloader
+from torchtitan.hf_datasets.text_datasets import (
+    ChatProcessor,
+    DATASETS,
+    HuggingFaceTextProcessor,
+)
 from torchtitan.tools.profiler import Profiler
 from . import model_registry
 from .tokenizer import HFBackendTokenizer
@@ -22,6 +39,7 @@ from .tokenizer import HFBackendTokenizer
 
 def transformers_modeling_backend_debugmodel() -> TransformersBackendConfig:
     model_spec = model_registry("debugmodel")
+    dataset = DATASETS["c4_test"]
     return TransformersBackendConfig(
         loss=CrossEntropyLoss.Config(),
         hf_assets_path="./tests/assets/tokenizer",
@@ -41,7 +59,20 @@ def transformers_modeling_backend_debugmodel() -> TransformersBackendConfig:
             seq_len=2048,
             steps=10,
         ),
-        dataloader=c4_text_dataloader("c4_test"),
+        dataloader=GrainDataLoader.Config(
+            dataset=ConcatThenSplitPackingConfig(
+                dataset=SingleDatasetConfig(
+                    source=HuggingFaceRandomAccessSource.Config(
+                        path=dataset.path,
+                        loader=dataset.loader,
+                    ),
+                    process=HuggingFaceTextProcessor.Config(
+                        text_processor=dataset.sample_processor,
+                    ),
+                ),
+            ),
+            collator=TextCollator.Config(),
+        ),
         metrics=MetricsProcessor.Config(log_freq=1),
         parallelism=ParallelismConfig(pipeline_parallel_schedule="1F1B"),
         checkpoint=CheckpointManager.Config(
@@ -114,6 +145,7 @@ def transformers_modeling_backend_full_moe() -> TransformersBackendConfig:
 
 def transformers_modeling_backend_full() -> TransformersBackendConfig:
     model_spec = model_registry("full")
+    dataset = DATASETS["c4"]
     return TransformersBackendConfig(
         loss=CrossEntropyLoss.Config(),
         hf_model="Qwen/Qwen3-4B-Instruct-2507",
@@ -132,7 +164,20 @@ def transformers_modeling_backend_full() -> TransformersBackendConfig:
             seq_len=2048,
             steps=10,
         ),
-        dataloader=c4_text_dataloader("c4"),
+        dataloader=GrainDataLoader.Config(
+            dataset=ConcatThenSplitPackingConfig(
+                dataset=SingleDatasetConfig(
+                    source=HuggingFaceStreamingSource.Config(
+                        path=dataset.path,
+                        loader=dataset.loader,
+                    ),
+                    process=HuggingFaceTextProcessor.Config(
+                        text_processor=dataset.sample_processor,
+                    ),
+                ),
+            ),
+            collator=TextCollator.Config(),
+        ),
         metrics=MetricsProcessor.Config(log_freq=1),
         parallelism=ParallelismConfig(pipeline_parallel_schedule="1F1B"),
         checkpoint=CheckpointManager.Config(
@@ -170,13 +215,22 @@ def transformers_modeling_backend_sft_full() -> TransformersBackendConfig:
             seq_len=2048,
             steps=10,
         ),
-        dataloader=chat_dataloader(
-            dataset_path="json",
-            load_dataset_kwargs={
-                "data_files": "tests/assets/sft_test/data.json",
-                "split": "train",
-            },
-            sample_processor=process_sample,
+        dataloader=GrainDataLoader.Config(
+            dataset=FirstFitPackingConfig(
+                dataset=SingleDatasetConfig(
+                    source=HuggingFaceRandomAccessSource.Config(
+                        path="json",
+                        loader=partial(
+                            load_dataset,
+                            data_files="tests/assets/sft_test/data.json",
+                            split="train",
+                        ),
+                    ),
+                    process=ChatProcessor.Config(sample_processor=process_sample),
+                    filters=(lambda sample: sample is not None,),
+                ),
+            ),
+            collator=TextCollator.Config(),
         ),
         metrics=MetricsProcessor.Config(log_freq=1),
         checkpoint=CheckpointManager.Config(
@@ -221,13 +275,22 @@ def transformers_modeling_backend_sft_debugmodel() -> TransformersBackendConfig:
             seq_len=1024,
             steps=10,
         ),
-        dataloader=chat_dataloader(
-            dataset_path="json",
-            load_dataset_kwargs={
-                "data_files": "tests/assets/sft_test/data.json",
-                "split": "train",
-            },
-            sample_processor=process_sample,
+        dataloader=GrainDataLoader.Config(
+            dataset=FirstFitPackingConfig(
+                dataset=SingleDatasetConfig(
+                    source=HuggingFaceRandomAccessSource.Config(
+                        path="json",
+                        loader=partial(
+                            load_dataset,
+                            data_files="tests/assets/sft_test/data.json",
+                            split="train",
+                        ),
+                    ),
+                    process=ChatProcessor.Config(sample_processor=process_sample),
+                    filters=(lambda sample: sample is not None,),
+                ),
+            ),
+            collator=TextCollator.Config(),
         ),
         metrics=MetricsProcessor.Config(log_freq=1),
         checkpoint=CheckpointManager.Config(
