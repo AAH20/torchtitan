@@ -52,14 +52,22 @@ def _kimi_multimodal_dataloader(
     if not isinstance(processor, MultiModalProcessor.Config):
         raise ValueError("Kimi multimodal data requires MultiModalProcessor.Config")
 
-    processor = replace(
-        processor,
+    processor = MultiModalProcessor.Config(
+        sample_processor=processor.sample_processor,
         patch_size=14,
         temporal_patch_size=1,
         spatial_merge_size=2,
+        min_pixels=65_536,
+        max_pixels=16_777_216,
+        image_mean=(0.5, 0.5, 0.5),
+        image_std=(0.5, 0.5, 0.5),
         resize_fn=resize_to_patch_budget,
         max_patches=16_384,
         max_patches_per_side=512,
+        video_dir="",
+        video_fps=2.0,
+        video_min_frames=4,
+        video_max_frames=768,
     )
 
     return GrainDataLoader.Config(
