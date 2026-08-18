@@ -419,15 +419,21 @@ def apply_simple_fsdp(
     (the routed-expert weights) are separately wrapped on the EDP mesh when expert
     parallelism is enabled.
     """
+    fsdp_axis = "dp_shard" if parallel_dims.spmd_backend == "spmd_types" else "fsdp"
+    dense_non_dp_mesh = (
+        parallel_dims.get_activated_mesh(["cp", "tp"])
+        if parallel_dims.spmd_backend == "spmd_types"
+        else None
+    )
     if parallel_dims.dp_replicate_enabled:
         if parallel_dims.dp_shard_enabled or parallel_dims.cp_enabled:
-            dp_mesh_dim_names = ["dp_replicate", "fsdp"]
+            dp_mesh_dim_names = ["dp_replicate", fsdp_axis]
             dp_mode = "hybrid_shard"
         else:
             dp_mesh_dim_names = ["dp_replicate"]
             dp_mode = "replicate"
     else:
-        dp_mesh_dim_names = ["fsdp"]
+        dp_mesh_dim_names = [fsdp_axis]
         dp_mode = "fully_shard"
 
     dp_mesh = parallel_dims.get_mesh(dp_mesh_dim_names)
@@ -444,6 +450,9 @@ def apply_simple_fsdp(
         )
         edp_mesh = parallel_dims.get_optional_mesh(edp_mesh_names)
         assert edp_mesh is not None
+        sparse_non_edp_mesh = parallel_dims.spmd_sparse_mesh()
+        assert sparse_non_edp_mesh is not None
+        sparse_non_edp_mesh = sparse_non_edp_mesh["ep"]
 
         for _, transformer_block in model.layers.items():
             if not isinstance(transformer_block, TransformerBlock):
@@ -462,6 +471,7 @@ def apply_simple_fsdp(
                 dp_mode,
                 mp_policy=mp_policy,
                 shard_dim=experts_shard_dim,
+                non_dp_mesh=sparse_non_edp_mesh,
             )
 
     model = data_parallel(
@@ -469,6 +479,7 @@ def apply_simple_fsdp(
         dp_mesh,
         dp_mode,
         mp_policy=mp_policy,
+        non_dp_mesh=dense_non_dp_mesh,
     )
     logger.info(
         "Applied Data Parallel (simple_fsdp) (dp mode=%s) to the model", dp_mode
