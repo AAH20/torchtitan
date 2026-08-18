@@ -11,7 +11,9 @@ import subprocess
 import time
 from collections.abc import Generator
 from dataclasses import dataclass
+from functools import cache
 from types import ModuleType
+from typing import Literal
 
 import torch
 from torch._utils import _get_available_device_type, _get_device_module
@@ -33,14 +35,37 @@ def has_cuda_capability(major: int, minor: int) -> bool:
     )
 
 
-def get_cuda_flash_attention_impl() -> str | None:
-    """Return the FlashAttention implementation for the current CUDA architecture."""
-    # Blackwell (SM 10.0) and newer use FA4; Hopper (SM 9.0) uses FA3.
+@cache
+def activate_cuda_flash_attention_impl() -> Literal["FA2", "FA3", "FA4"] | None:
+    """Activate and return the FlashAttention implementation for this CUDA GPU."""
+    if not torch.cuda.is_available() or torch.version.hip is not None:
+        return None
+
+    flash_attention_impl: Literal["FA3", "FA4"]
     if has_cuda_capability(10, 0):
-        return "FA4"
-    if has_cuda_capability(9, 0):
-        return "FA3"
-    return None
+        flash_attention_impl = "FA4"
+    elif has_cuda_capability(9, 0):
+        flash_attention_impl = "FA3"
+    else:
+        return "FA2"
+
+    from torch.nn.attention import (
+        activate_flash_attention_impl,
+        current_flash_attention_impl,
+    )
+
+    if current_flash_attention_impl() != flash_attention_impl:
+        try:
+            activate_flash_attention_impl(flash_attention_impl)
+        except (ImportError, RuntimeError, ValueError) as error:
+            logger.warning(
+                "Failed to activate %s, falling back to FA2: %s",
+                flash_attention_impl,
+                error,
+            )
+            return "FA2"
+
+    return flash_attention_impl
 
 
 def has_rocm_capability(major: int, minor: int) -> bool:

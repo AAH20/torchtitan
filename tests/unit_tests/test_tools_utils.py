@@ -7,7 +7,7 @@
 import pytest
 import torch
 
-from torchtitan.tools.utils import get_cuda_flash_attention_impl, get_local_device
+from torchtitan.tools.utils import activate_cuda_flash_attention_impl, get_local_device
 
 
 class _FakeDeviceModule:
@@ -52,7 +52,7 @@ def test_get_local_device_rejects_out_of_range_rank(
 @pytest.mark.parametrize(
     ("capability", "expected_impl"),
     [
-        ((8, 0), None),
+        ((8, 0), "FA2"),
         ((9, 0), "FA3"),
         ((9, 1), "FA3"),
         ((10, 0), "FA4"),
@@ -61,22 +61,37 @@ def test_get_local_device_rejects_out_of_range_rank(
         ((11, 0), "FA4"),
     ],
 )
-def test_get_cuda_flash_attention_impl(monkeypatch, capability, expected_impl):
+def test_activate_cuda_flash_attention_impl(monkeypatch, capability, expected_impl):
+    active_impl = None
+
+    def activate_impl(impl):
+        nonlocal active_impl
+        active_impl = impl
+
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "get_device_capability", lambda: capability)
     monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(
+        torch.nn.attention, "current_flash_attention_impl", lambda: active_impl
+    )
+    monkeypatch.setattr(
+        torch.nn.attention, "activate_flash_attention_impl", activate_impl
+    )
+    activate_cuda_flash_attention_impl.cache_clear()
 
-    assert get_cuda_flash_attention_impl() == expected_impl
+    assert activate_cuda_flash_attention_impl() == expected_impl
 
 
-def test_get_cuda_flash_attention_impl_without_cuda(monkeypatch):
+def test_activate_cuda_flash_attention_impl_without_cuda(monkeypatch):
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    activate_cuda_flash_attention_impl.cache_clear()
 
-    assert get_cuda_flash_attention_impl() is None
+    assert activate_cuda_flash_attention_impl() is None
 
 
-def test_get_cuda_flash_attention_impl_on_rocm(monkeypatch):
+def test_activate_cuda_flash_attention_impl_on_rocm(monkeypatch):
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.version, "hip", "7.0")
+    activate_cuda_flash_attention_impl.cache_clear()
 
-    assert get_cuda_flash_attention_impl() is None
+    assert activate_cuda_flash_attention_impl() is None

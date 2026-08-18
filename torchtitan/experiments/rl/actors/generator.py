@@ -49,7 +49,7 @@ from torchtitan.observability import structured_logger as sl
 from torchtitan.protocols.model_spec import ModelSpec
 from torchtitan.protocols.sharding import resolve_placements, SpmdLayout
 from torchtitan.tools.logging import init_logger
-from torchtitan.tools.utils import has_cuda_capability
+from torchtitan.tools.utils import activate_cuda_flash_attention_impl
 from vllm import EngineArgs, LLMEngine, SamplingParams
 from vllm.config import AttentionConfig, CompilationConfig, ParallelConfig
 from vllm.config.compilation import CompilationMode, CUDAGraphMode, PassConfig
@@ -850,6 +850,12 @@ class VLLMGenerator(Actor, Configurable):
             (VarlenAttention.Config, FlexAttention.Config),
         ), "Only varlen and flex attention backends are allowed."
 
+        flash_attention_impl = (
+            activate_cuda_flash_attention_impl()
+            if isinstance(inner_attn, VarlenAttention.Config)
+            else None
+        )
+
         os.environ["VLLM_USE_V2_MODEL_RUNNER"] = "0"
         set_batch_invariance(config.debug.batch_invariant)
         if config.debug.batch_invariant:
@@ -911,8 +917,8 @@ class VLLMGenerator(Actor, Configurable):
         # Continuous batching requires FCFS scheduling: admission order must equal the
         # broadcast order on every rank
         engine_kwargs["scheduling_policy"] = "fcfs"
-        # FA2 requires block_size to be a multiple of 256
-        if not has_cuda_capability(9, 0):
+        # FA2 requires block_size to be a multiple of 256.
+        if flash_attention_impl == "FA2":
             engine_kwargs["block_size"] = 256
         expert_sequence_parallel_size = config.parallelism.expert_sequence_parallel_size
         vllm_compilation_config = config.cudagraph.get_vllm_compilation_config(
