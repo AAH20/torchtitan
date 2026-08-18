@@ -117,7 +117,7 @@ class Decoder(BaseModel):
             """Apply runtime config to model config.
 
             When *config* is a ``Trainer.Config``, validates
-            ``training.seq_len`` against each attention layer's intrinsic
+            ``training.max_context_length`` against each attention layer's intrinsic
             RoPE max sequence length, resizes RoPE caches, and propagates
             debug flags. Non-trainer callers may pass any config-like
             object with a ``ParallelismConfig`` in its ``parallelism``
@@ -160,11 +160,11 @@ class Decoder(BaseModel):
             update_ep_token_dispatcher_config(self, config)
 
             # NOTE: Inference-only callers such as the RL generator skip
-            # training.seq_len sync. Generated sequence length is not known
+            # training.max_context_length sync. Generated sequence length is not known
             # ahead of time, so keep the RoPE cache at the model's max_seq_len.
             if isinstance(config, Trainer.Config):
                 debug = config.debug
-                seq_len = config.training.seq_len
+                seq_len = config.training.max_context_length
                 max_seq_len = self.max_seq_len
                 if seq_len > max_seq_len:
                     raise ValueError(
@@ -256,11 +256,10 @@ class Decoder(BaseModel):
         """Build a flex-attention BlockMask from mask_mods (ANDed together),
         respecting the config's block_size and batch-invariant mode."""
         assert isinstance(attn_config.inner_attention, FlexAttention.Config)
-        B = positions.shape[0]
-        seq_len = positions.shape[1]
+        seq_len = positions.shape[0]
         return create_attention_mask(
             and_masks(*mask_mods),
-            B,
+            1,
             None,
             seq_len,
             seq_len,
